@@ -1,91 +1,61 @@
 # event-sourced-kernel
 
-A small, dependency-light event-sourcing kernel for Node.js. Extracted from a
-personal multi-domain application where it enforces one rule across every
-feature: **nothing writes to the database except through `EventStore.append()`.**
+## What this is, in plain English
 
-## Why
+Most apps store data like a whiteboard: you write a value, and later you erase
+it and write a new one. The old value is just gone.
 
-Most apps let any route handler run arbitrary SQL. That's fast to write and
-fast to make inconsistent — two code paths drift, one forgets a field, and
-nobody can say *why* a row has a given value six months later.
+This project stores data like a **bank statement** instead: every change is a
+new line, added to the bottom, and nothing above it is ever erased. Your
+current balance isn't "a number" — it's the running total of every deposit
+and withdrawal you've ever made. You can always scroll back and see exactly
+how you got to today's number.
 
-This kernel inverts that: every state change is an immutable, append-only
-event. Current state is a projection of the event log, not a thing you mutate
-directly. That buys you, for free:
+That's "event sourcing" — the fact of *what changed* is the permanent record.
+Current state is just the result of replaying all those facts in order.
 
-- **Full audit trail** — every change has an actor, a source, a timestamp, and (if you want) a correlation/causation chain back to the event that caused it.
-- **Replayability** — rebuild any projection from scratch by replaying the log.
-- **Schema safety** — `SchemaRegistry` validates every event's payload shape before it's allowed to be written, so a typo'd field name fails loud at write time, not three queries downstream.
-- **Multi-domain isolation without duplication** — `DomainRegistry` lets `career`, `finance`, etc. share one `EventStore` implementation while each owns its own storage (different SQLite file, table, or aggregate key, if you want).
+**"Kernel"** means this is the small, central piece everything else is built
+on top of — like the engine of a car, not one specific feature of it. Every
+part of a bigger app (tracking job applications, tracking expenses, whatever)
+is required to make its changes through this one piece, instead of each
+feature quietly editing the database its own way.
 
-## How it's organized
+## Why that's worth doing
 
-| File | Responsibility |
+- **Nothing is ever silently lost.** Every change is kept, forever, with who made it and when.
+- **You can answer "how did this happen?" months later**, because the full history is sitting right there — not just the final answer.
+- **Mistakes don't corrupt the data.** A typo'd field or missing value gets rejected *before* it's written, not discovered later as a bug.
+- **New features don't each reinvent "how do I save this."** They all go through the same, already-tested door.
+
+## What's actually in this repo
+
+| File | What it does, in one sentence |
 |---|---|
-| `EventStore.js` | The only path to a write. Appends an event, assigns it the next version for its aggregate, runs it through schema validation, inserts it transactionally, then fires subscribers. |
-| `SchemaRegistry.js` | Per-domain, per-event-type payload contracts (`requiredFields`, a version tag). `EventStore` calls this before every write. |
-| `DomainRegistry.js` | Maps a domain name to *where* its events live — db path, table, aggregate id column — so `EventStore` never hardcodes storage. |
+| `EventStore.js` | The one door every change has to go through. |
+| `SchemaRegistry.js` | The bouncer at that door — checks a change has everything it's supposed to before letting it in. |
+| `DomainRegistry.js` | The map that says which "notebook" (database file/table) each type of data writes into. |
+| `example.js` | A tiny runnable story: a job application gets submitted, then its status changes — showing both events recorded. |
 
-## Quick start
+## Seeing it work (optional — you don't need to do this to understand it)
+
+If you have Node.js installed:
 
 ```bash
+git clone https://github.com/akashpoddar56/event-sourced-kernel.git
+cd event-sourced-kernel
 npm install
 npm run demo
 ```
 
-`example.js` registers two event types on a `career` domain, appends two
-events to a `JobApplication` aggregate, then reads the event log back:
+This prints out a fake job application ("submitted" → "interview scheduled")
+as two separate, timestamped entries — proving nothing got overwritten, only
+added to.
 
-```js
-const EventStore = require('./EventStore');
+## Where this came from
 
-await EventStore.append({
-  domain: 'career',
-  aggregateId: 'application_42',
-  aggregateType: 'JobApplication',
-  eventType: 'APPLICATION_SUBMITTED',
-  payload: { company: 'Acme Corp', role: 'Strategy Manager' },
-  metadata: { actor: 'demo-user', source: 'example.js' }
-});
-
-const events = await EventStore.getEvents('application_42', 'career');
-```
-
-## Subscribing to events (projections)
-
-```js
-EventStore.subscribe('APPLICATION_SUBMITTED', async (db, event) => {
-  // build/update a read-model projection here, in the same transaction
-});
-
-// Or subscribe by pattern:
-EventStore.subscribe(/^APPLICATION_/, async (db, event) => { /* ... */ });
-```
-
-Subscribers run inside the same transaction as the write — if a subscriber
-throws, the whole append rolls back. This is what keeps projections
-consistent with the log instead of eventually-consistent background jobs.
-
-## Adding a domain
-
-```js
-DomainRegistry.register('inventory', {
-  dbPath: './data/inventory.db',
-  table: 'domain_events',
-  aggregateColumn: 'aggregate_id'
-});
-```
-
-Every domain can point at its own SQLite file, or share one — `EventStore`
-doesn't care, it just asks `DomainRegistry` for the descriptor.
-
-## What this is not
-
-This is a kernel, not a framework. There's no HTTP layer, no ORM, no CLI. It's
-the smallest piece that enforces "writes only through events" — built this
-way because that constraint is the part worth getting right, and the part
-most apps skip until it's expensive to retrofit.
+Pulled out of a personal project where this exact pattern runs underneath
+several different areas (finance tracking, job-search tracking, etc.) — all
+sharing this one core instead of each having its own database logic.
 
 ## License
 
