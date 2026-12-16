@@ -1,0 +1,13 @@
+{
+  "name": "event-sourced-kernel",
+  "version": "1.0.0",
+  "description": "A small, dependency-light event-sourcing kernel for Node.js: append-only domain events, schema validation per event type, and pluggable storage per domain.",
+  "main": "EventStore.js",
+  "scripts": {
+    "demo": "node example.js"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "sqlite3": "^5.1.7"
+  }
+}
